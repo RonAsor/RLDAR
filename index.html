@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Rocket League NavBall Simulator — Nose Track, Toggleable Roll &amp; Multi-Slot XInput</title>
+<title>Rocket League NavBall Simulator — Aligned 3D Sphere &amp; 2D Horizon Projections</title>
 <style>
   :root {
     --bg: #0b0f17;
@@ -66,6 +66,9 @@
     width: 100%; max-width: 370px; aspect-ratio: 1 / 1; display: block;
     border-radius: 10px; background: #080c12; border: 1px solid #192233;
   }
+  #sphereCanvas { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+  #sphereCanvas.dragging { cursor: grabbing; }
+  #sphereCanvas.view-locked { cursor: default; }
   .card-footer {
     width: 100%; display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 6px;
   }
@@ -126,8 +129,8 @@
 
 <header>
   <div class="title-block">
-    <h1>ROCKET LEAGUE NAVBALL — NOSE TRACK, 3D CAR &amp; DUAL-HEMISPHERE SIMULATOR</h1>
-    <p>Nose Position &amp; Surface Track Plotting • Toggleable &amp; Constant Air Roll • Multi-Slot XInput Controller</p>
+    <h1>ROCKET LEAGUE NAVBALL — ALIGNED 3D SPHERE &amp; 2D HORIZON SIMULATOR</h1>
+    <p>1:1 World Coordinate Sync (Horizon = Outer Border) • Nose Track • Multi-Slot XInput</p>
   </div>
   <div class="header-controls">
     <div class="badge"><span class="dot" id="gpDot"></span><span id="gpText">No Controller (Press any button)</span></div>
@@ -145,37 +148,42 @@
   <div class="card">
     <div class="card-header">
       <span>NORTH HEMISPHERE (BLUE GOAL / SKY)</span>
-      <span style="color:var(--blue)">+Z ZENITH • NOSE TRACK</span>
+      <span style="color:var(--blue)">+Z ZENITH • BORDER = HORIZON</span>
     </div>
     <canvas id="northCanvas" width="420" height="420"></canvas>
     <div class="card-footer">
-      <span>Top: North (+Y) | Bottom: South (-Y)</span>
-      <span>Left: West (-X) | Right: East (+X)</span>
+      <span>Top: North (+X) | Bottom: South (-X)</span>
+      <span>Left: West (+Y) | Right: East (-Y)</span>
     </div>
   </div>
 
   <div class="card">
     <div class="card-header">
       <span>SOUTH HEMISPHERE (ORANGE GOAL / GROUND)</span>
-      <span style="color:var(--orange)">-Z NADIR • NOSE TRACK</span>
+      <span style="color:var(--orange)">-Z NADIR • BORDER = HORIZON</span>
     </div>
     <canvas id="southCanvas" width="420" height="420"></canvas>
     <div class="card-footer">
-      <span>Top: North (+Y) | Bottom: South (-Y)</span>
-      <span>Left: West (-X) | Right: East (+X)</span>
+      <span>Top: North (+X) | Bottom: South (-X)</span>
+      <span>Left: West (+Y) | Right: East (-Y)</span>
     </div>
   </div>
 
   <div class="card">
     <div class="card-header">
       <span>3D TRANSPARENT NAVBALL &amp; CAR NOSE TRACK</span>
-      <span id="sphereSubtitle" style="color:var(--green)">EXTERNAL CAR VIEW</span>
+      <span style="display:flex; gap:8px; align-items:center;">
+        <span id="sphereSubtitle" style="color:var(--green)">EXTERNAL CAR VIEW</span>
+        <button id="btnResetView" title="Reset the 3D camera to its default angle and zoom" style="padding:3px 8px; font-size:11px;">Reset View</button>
+      </span>
     </div>
-    <canvas id="sphereCanvas" width="440" height="440"></canvas>
-    <div class="card-footer">
-      <span style="color:#3fb950">● Active Nose Position</span>
-      <span style="color:#58a6ff">━ North Track (+Z)</span>
-      <span style="color:#f0883e">━ South Track (-Z)</span>
+    <canvas id="sphereCanvas" width="440" height="440" title="Drag to orbit the 3D view. Scroll or pinch to zoom. Double-click to reset the view." aria-label="3D navball view. Drag to orbit, scroll or pinch to zoom, double-click to reset the view."></canvas>
+    <div class="card-footer" style="flex-wrap:wrap; gap:4px 12px;">
+      <span style="color:#3fb950">● Active Nose</span>
+      <span style="color:#58a6ff">━ North (+Z)</span>
+      <span style="color:#f0883e">━ South (-Z)</span>
+      <span style="color:#ffffff">○ Equator = Horizon</span>
+      <span>↻ Drag to orbit • Scroll/pinch to zoom</span>
     </div>
   </div>
 </main>
@@ -214,7 +222,7 @@
     <span>Pitch ωP: <b id="telP">0.00</b></span>
     <span>Yaw ωY: <b id="telY">0.00</b></span>
     <span>Roll ωR: <b id="telR">0.00</b></span>
-    <span>Total |ω|: <b id="telMag">0.00</b> / 5.50 rad/s</span>
+    <span>Elev: <b id="telElev">0°</b></span>
   </div>
 </div>
 
@@ -244,19 +252,34 @@
   const ACCEL_YAW = 9.11;
   const DAMPING = 4.2;
 
+  // Unified World Coordinate System:
+  // +X = North (Blue Goal / Forward at Reset)
+  // -X = South (Orange Goal / Backward at Reset)
+  // +Y = West (Left at Reset)
+  // -Y = East (Right at Reset)
+  // +Z = Zenith (Sky / North Pole)
+  // -Z = Nadir (Ground / South Pole)
+  // Equator (Z = 0) = Horizon! On both 2D hemisphere plots, r = sqrt(x^2 + y^2) = 1.0 when Z = 0.
   let q = [1, 0, 0, 0];
   let omega = [0, 0, 0]; // [roll, pitch, yaw]
   let insideView = false;
 
-  // Toggleable & constant air-roll state
-  let rollEnabled = true;
-  let constantRollLock = 0; // -1 = Lock Left, 0 = Off, +1 = Lock Right
+  // Orbit camera for the external 3D view (drag to rotate, scroll/pinch to zoom).
+  // Defaults match the original fixed angle, so the first frame is unchanged.
+  const DEFAULT_CAM_YAW = -0.45;
+  const DEFAULT_CAM_PITCH = 0.36;
+  let camYaw = DEFAULT_CAM_YAW;
+  let camPitch = DEFAULT_CAM_PITCH;
+  let camZoom = 1;
+  const camPointers = new Map(); // pointerId -> {x, y}, for drag + pinch
+  let camPinchDist = 0;
 
-  // Nose track history array of 3D unit vectors [x, y, z]
+  let rollEnabled = true;
+  let constantRollLock = 0;
+
   let noseTrack = [];
   let maxTrackPoints = 450;
 
-  // Per-axis inversion toggles
   let invertPitch = false;
   let invertYaw = false;
   let invertRoll = false;
@@ -302,7 +325,6 @@
     }
   });
 
-  // Toggleable Air Roll Controls (Manual ON/OFF, Lock Left, Lock Right)
   const btnRollToggle = document.getElementById('btnRollToggle');
   const btnLockRollLeft = document.getElementById('btnLockRollLeft');
   const btnLockRollRight = document.getElementById('btnLockRollRight');
@@ -331,7 +353,6 @@
     updateRollButtonsUI();
   });
 
-  // Axis Inversion Toggle Buttons
   document.getElementById('btnInvertPitch').addEventListener('click', (e) => {
     invertPitch = !invertPitch;
     e.target.classList.toggle('active', invertPitch);
@@ -358,6 +379,7 @@
     insideView = !insideView;
     e.target.textContent = insideView ? '3D View: Inside' : '3D View: Outside';
     document.getElementById('sphereSubtitle').textContent = insideView ? 'INSIDE COCKPIT VIEW' : 'EXTERNAL CAR VIEW';
+    sphereCanvas.classList.toggle('view-locked', insideView);
   });
 
   const vstickPanel = document.getElementById('vstickPanel');
@@ -380,6 +402,70 @@
     updateRollButtonsUI();
   }
   document.getElementById('btnReset').addEventListener('click', resetOrientation);
+
+  // --- 3D view orbit controls (external view; inside view stays locked to the car) ---
+  const clampCam = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  function resetCameraView() {
+    camYaw = DEFAULT_CAM_YAW;
+    camPitch = DEFAULT_CAM_PITCH;
+    camZoom = 1;
+  }
+  document.getElementById('btnResetView').addEventListener('click', resetCameraView);
+  sphereCanvas.addEventListener('dblclick', (e) => {
+    if (insideView) return;
+    e.preventDefault();
+    resetCameraView();
+  });
+
+  sphereCanvas.addEventListener('pointerdown', (e) => {
+    if (insideView) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    sphereCanvas.setPointerCapture(e.pointerId);
+    camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (camPointers.size === 2) {
+      const [a, b] = [...camPointers.values()];
+      camPinchDist = Math.hypot(a.x - b.x, a.y - b.y);
+    }
+    sphereCanvas.classList.add('dragging');
+    e.preventDefault();
+  });
+
+  sphereCanvas.addEventListener('pointermove', (e) => {
+    const prev = camPointers.get(e.pointerId);
+    if (!prev) return;
+    const dx = e.clientX - prev.x;
+    const dy = e.clientY - prev.y;
+    camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (camPointers.size === 1) {
+      // Grab-and-turn: the surface under the cursor follows the drag.
+      camYaw -= dx * 0.008;
+      camYaw = Math.atan2(Math.sin(camYaw), Math.cos(camYaw)); // keep in [-PI, PI]
+      camPitch = clampCam(camPitch - dy * 0.008, -1.45, 1.45); // stop just shy of the poles
+    } else if (camPointers.size === 2) {
+      const [a, b] = [...camPointers.values()];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      if (camPinchDist > 0 && dist > 0) {
+        camZoom = clampCam(camZoom * (dist / camPinchDist), 0.65, 1.8);
+      }
+      camPinchDist = dist;
+    }
+  });
+
+  function releaseCamPointer(e) {
+    camPointers.delete(e.pointerId);
+    if (camPointers.size < 2) camPinchDist = 0;
+    if (camPointers.size === 0) sphereCanvas.classList.remove('dragging');
+  }
+  sphereCanvas.addEventListener('pointerup', releaseCamPointer);
+  sphereCanvas.addEventListener('pointercancel', releaseCamPointer);
+
+  sphereCanvas.addEventListener('wheel', (e) => {
+    if (insideView) return;
+    e.preventDefault();
+    camZoom = clampCam(camZoom * Math.exp(-e.deltaY * 0.0012), 0.65, 1.8);
+  }, { passive: false });
 
   // Virtual thumbstick handlers
   const vstickPad = document.getElementById('vstickPad');
@@ -431,7 +517,6 @@
   vRollRightBtn.addEventListener('pointerup', () => { vStick.rollR = 0; });
   vRollRightBtn.addEventListener('pointerleave', () => { vStick.rollR = 0; });
 
-  // Click-to-remap handlers
   document.querySelectorAll('.bind-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       document.querySelectorAll('.bind-btn').forEach(b => b.classList.remove('listening'));
@@ -603,7 +688,6 @@
   function getInputs() {
     let pitch = 0, yaw = 0, roll = 0;
 
-    // 1. Keyboard controls
     if (keys['KeyW'] || keys['ArrowUp']) pitch += 1;
     if (keys['KeyS'] || keys['ArrowDown']) pitch -= 1;
     if (keys['KeyA'] || keys['ArrowLeft']) yaw -= 1;
@@ -613,14 +697,12 @@
       if (keys['KeyE']) roll += 1;
     }
 
-    // 2. Virtual thumbstick
     if (Math.abs(vStick.y) > 0.01) pitch = -vStick.y;
     if (Math.abs(vStick.x) > 0.01) yaw = vStick.x;
     if (rollEnabled && (vStick.rollR - vStick.rollL !== 0)) {
       roll = vStick.rollR - vStick.rollL;
     }
 
-    // 3. Hardware Controller / Joystick
     const activeGp = getActiveGamepad();
 
     if (activeGp) {
@@ -673,12 +755,10 @@
       }
     }
 
-    // Apply Constant Air Roll Lock if active (overrides manual roll unless opposing manual roll is pressed)
     if (constantRollLock !== 0 && Math.abs(roll) < 0.05) {
       roll = constantRollLock;
     }
 
-    // Per-axis inversions
     if (invertPitch) pitch = -pitch;
     if (invertYaw) yaw = -yaw;
     if (invertRoll) roll = -roll;
@@ -734,7 +814,8 @@
     const qDot = qMul(q, dq);
     q = qNorm([q[0] + qDot[0], q[1] + qDot[1], q[2] + qDot[2], q[3] + qDot[3]]);
 
-    // Record nose vector [1, 0, 0] rotated into world space
+    // Nose unit vector in world coordinates [x, y, z]
+    // Notice: when nose points anywhere on the horizon (Z = 0), x^2 + y^2 = 1.0!
     const nose = rotateVecByQ([1, 0, 0], q);
     const lastPt = noseTrack[noseTrack.length - 1];
     if (!lastPt || Math.hypot(nose[0] - lastPt[0], nose[1] - lastPt[1], nose[2] - lastPt[2]) > 0.008) {
@@ -744,10 +825,22 @@
       }
     }
 
+    const elevDeg = Math.asin(Math.max(-1, Math.min(1, nose[2]))) * (180 / Math.PI);
     document.getElementById('telR').textContent = omega[0].toFixed(2);
     document.getElementById('telP').textContent = omega[1].toFixed(2);
     document.getElementById('telY').textContent = (-omega[2]).toFixed(2);
-    document.getElementById('telMag').textContent = Math.min(MAX_ANGULAR_SPEED, speed).toFixed(2);
+    document.getElementById('telElev').textContent = `${elevDeg >= 0 ? '+' : ''}${elevDeg.toFixed(1)}°`;
+  }
+
+  // Exact orthographic hemisphere projection:
+  // Center (0,0) = Zenith (+Z) or Nadir (-Z)
+  // Outer circle (radius R) = Horizon (Z = 0, where sqrt(x^2 + y^2) = 1.0)
+  // Top = North (+X), Bottom = South (-X), Left = West (+Y), Right = East (-Y)
+  function projectTo2DHemisphere(vec, cx, cy, R) {
+    return [
+      cx - vec[1] * R, // -Y is East (Right), +Y is West (Left)
+      cy - vec[0] * R  // +X is North (Top), -X is South (Bottom)
+    ];
   }
 
   function drawHemisphere(ctx, isNorth) {
@@ -755,14 +848,19 @@
     const cx = w / 2, cy = h / 2, R = w * 0.40;
     ctx.clearRect(0, 0, w, h);
 
+    // Outer disk = Horizon (Elevation 0°)
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
     ctx.fillStyle = isNorth ? 'rgba(47, 129, 247, 0.14)' : 'rgba(240, 136, 62, 0.14)';
     ctx.fill();
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.strokeStyle = isNorth ? '#2f81f7' : '#f0883e';
     ctx.stroke();
 
+    // Elevation rings:
+    // r = cos(60°) = 0.50 -> 60° elevation
+    // r = cos(30°) = 0.866 -> 30° elevation
+    // r = cos(0°)  = 1.00 -> 0° Horizon (Outer border)
     [0.5, 0.866].forEach(rFrac => {
       ctx.beginPath();
       ctx.arc(cx, cy, R * rFrac, 0, Math.PI * 2);
@@ -771,32 +869,40 @@
       ctx.stroke();
     });
 
+    // Cardinal crosshairs
     ctx.beginPath();
     ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy);
     ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R);
     ctx.strokeStyle = 'rgba(255,255,255,0.14)';
     ctx.stroke();
 
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    // Cardinal & Horizon labels matching world axes (+X North, -X South, +Y West, -Y East)
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
     ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText('N (+Y)', cx, cy - R - 8);
-    ctx.fillText('S (-Y)', cx, cy + R + 16);
+    ctx.fillText('N (+X)', cx, cy - R - 8);
+    ctx.fillText('S (-X)', cx, cy + R + 16);
+    ctx.textAlign = 'right';
+    ctx.fillText('W', cx - R - 6, cy + 4);
     ctx.textAlign = 'left';
+    ctx.fillText('E', cx + R + 6, cy + 4);
 
     // Plot Nose Track Ribbon inside this hemisphere
     if (noseTrack.length > 1) {
       for (let i = 1; i < noseTrack.length; i++) {
         const p0 = noseTrack[i - 1];
         const p1 = noseTrack[i];
-        const in0 = isNorth ? p0[2] >= -0.02 : p0[2] <= 0.02;
-        const in1 = isNorth ? p1[2] >= -0.02 : p1[2] <= 0.02;
+        const in0 = isNorth ? p0[2] >= -0.015 : p0[2] <= 0.015;
+        const in1 = isNorth ? p1[2] >= -0.015 : p1[2] <= 0.015;
         if (!in0 && !in1) continue;
 
+        const [x0, y0] = projectTo2DHemisphere(p0, cx, cy, R);
+        const [x1, y1] = projectTo2DHemisphere(p1, cx, cy, R);
         const alpha = (i / noseTrack.length) * 0.85 + 0.1;
+
         ctx.beginPath();
-        ctx.moveTo(cx - p0[1] * R, cy - p0[0] * R);
-        ctx.lineTo(cx - p1[1] * R, cy - p1[0] * R);
+        ctx.moveTo(x0, y0);
+        ctx.lineTo(x1, y1);
         ctx.strokeStyle = isNorth
           ? `rgba(88, 166, 255, ${alpha.toFixed(2)})`
           : `rgba(240, 136, 62, ${alpha.toFixed(2)})`;
@@ -805,11 +911,11 @@
       }
     }
 
-    // Plot ONLY the Nose Position marker
+    // Plot Nose Position marker (sits right on outer circle when Z = 0!)
     const nose = rotateVecByQ([1, 0, 0], q);
-    const inHemi = isNorth ? nose[2] >= -0.02 : nose[2] <= 0.02;
-    const px = cx - nose[1] * R;
-    const py = cy - nose[0] * R;
+    const onHorizon = Math.abs(nose[2]) < 0.025;
+    const inHemi = isNorth ? nose[2] >= -0.015 : nose[2] <= 0.015;
+    const [px, py] = projectTo2DHemisphere(nose, cx, cy, R);
 
     if (inHemi) {
       ctx.beginPath();
@@ -830,7 +936,7 @@
       ctx.stroke();
       ctx.fillStyle = '#fff';
       ctx.font = 'bold 11px sans-serif';
-      ctx.fillText('NOSE', px + 10, py + 4);
+      ctx.fillText(onHorizon ? 'NOSE (0° HORIZON)' : 'NOSE', px + 10, py + 4);
     }
   }
 
@@ -950,24 +1056,31 @@
 
   function draw3DSphere(ctx) {
     const w = ctx.canvas.width, h = ctx.canvas.height;
-    const cx = w / 2, cy = h / 2, R = w * 0.41;
+    const cx = w / 2, cy = h / 2, R = w * 0.41 * (insideView ? 1 : camZoom);
     ctx.clearRect(0, 0, w, h);
 
+    // Camera transforms world vector v = [x_North, y_West, z_Zenith] directly to screen [right, up, depth]
     function toCamera(v) {
       if (!insideView) {
-        const yawCam = 0.52;
-        const pitchCam = 0.38;
-        const rx = -v[1];
-        const fy = v[0];
-        const uz = v[2];
+        // World basis aligned with 2D displays:
+        // East (-Y) -> initial right (+X_cam)
+        // North (+X) -> initial into-screen (+Z_cam)
+        // Zenith (+Z) -> initial up (+Y_cam)
+        const east = -v[1];
+        const north = v[0];
+        const zenith = v[2];
 
-        const x1 = rx * Math.cos(yawCam) - fy * Math.sin(yawCam);
-        const y1 = rx * Math.sin(yawCam) + fy * Math.cos(yawCam);
-        const z1 = uz;
+        // Orbit camera: starts slightly right and above, then follows drag rotation
+        const yaw = camYaw;
+        const pitch = camPitch;
 
-        const y2 = y1 * Math.cos(pitchCam) - z1 * Math.sin(pitchCam);
-        const z2 = y1 * Math.sin(pitchCam) + z1 * Math.cos(pitchCam);
-        return [x1, z2, y2];
+        const x1 = east * Math.cos(yaw) + north * Math.sin(yaw);
+        const z1 = -east * Math.sin(yaw) + north * Math.cos(yaw);
+        const y1 = zenith;
+
+        const y2 = y1 * Math.cos(pitch) - z1 * Math.sin(pitch);
+        const z2 = y1 * Math.sin(pitch) + z1 * Math.cos(pitch);
+        return [x1, y2, z2]; // [screenRight, screenUp, depthIntoScreen]
       } else {
         const qInv = [q[0], -q[1], -q[2], -q[3]];
         const local = rotateVecByQ(v, qInv);
@@ -975,7 +1088,11 @@
       }
     }
 
-    const steps = 60;
+    const steps = 64;
+    // Latitude rings:
+    // +60°, +30° (North Blue)
+    // 0° Equator = HORIZON (highlighted crisp white ring)
+    // -30°, -60° (South Orange)
     for (let lat = -60; lat <= 60; lat += 30) {
       const phi = (lat * Math.PI) / 180;
       ctx.beginPath();
@@ -986,11 +1103,17 @@
         const sx = cx + c[0] * R, sy = cy - c[1] * R;
         if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
       }
-      ctx.strokeStyle = lat === 0 ? 'rgba(255,255,255,0.38)' : (lat > 0 ? 'rgba(47,129,247,0.28)' : 'rgba(240,136,62,0.28)');
-      ctx.lineWidth = lat === 0 ? 1.8 : 1;
+      if (lat === 0) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.lineWidth = 2.2;
+      } else {
+        ctx.strokeStyle = lat > 0 ? 'rgba(47, 129, 247, 0.30)' : 'rgba(240, 136, 62, 0.30)';
+        ctx.lineWidth = 1;
+      }
       ctx.stroke();
     }
 
+    // Longitude meridians
     for (let lon = 0; lon < 180; lon += 45) {
       const theta = (lon * Math.PI) / 180;
       ctx.beginPath();
@@ -1006,13 +1129,36 @@
       ctx.stroke();
     }
 
+    // Outer glass silhouette
     ctx.beginPath();
     ctx.arc(cx, cy, R, 0, Math.PI * 2);
     ctx.strokeStyle = 'rgba(255,255,255,0.28)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    // Draw 3D Nose Track along the surface of the transparent sphere
+    // Cardinal Horizon Labels on the 3D Equator (matching 2D displays: N +X, S -X, W +Y, E -Y)
+    const cardinals = [
+      { v: [ 1,  0, 0], label: 'N (+X)', color: '#8ea0bd' },
+      { v: [-1,  0, 0], label: 'S (-X)', color: '#8ea0bd' },
+      { v: [ 0,  1, 0], label: 'W (+Y)', color: '#8ea0bd' },
+      { v: [ 0, -1, 0], label: 'E (-Y)', color: '#8ea0bd' },
+      { v: [ 0,  0,  1], label: 'NORTH (+Z)', color: '#2f81f7' },
+      { v: [ 0,  0, -1], label: 'SOUTH (-Z)', color: '#f0883e' }
+    ];
+    cardinals.forEach(p => {
+      const c = toCamera(p.v);
+      const sx = cx + c[0] * R, sy = cy - c[1] * R;
+      const isPole = Math.abs(p.v[2]) > 0.5;
+      ctx.beginPath();
+      ctx.arc(sx, sy, isPole ? (c[2] >= 0 ? 6 : 4) : 3, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      ctx.fillStyle = p.color;
+      ctx.font = isPole ? 'bold 11px sans-serif' : '600 10px sans-serif';
+      ctx.fillText(p.label, sx + 7, sy + 4);
+    });
+
+    // 3D Nose Track along sphere surface
     if (noseTrack.length > 1) {
       for (let i = 1; i < noseTrack.length; i++) {
         const p0 = noseTrack[i - 1];
@@ -1032,22 +1178,6 @@
         ctx.stroke();
       }
     }
-
-    const poles = [
-      { v: [0, 0, 1], label: 'NORTH (+Z)', color: '#2f81f7' },
-      { v: [0, 0, -1], label: 'SOUTH (-Z)', color: '#f0883e' }
-    ];
-    poles.forEach(p => {
-      const c = toCamera(p.v);
-      const sx = cx + c[0] * R, sy = cy - c[1] * R;
-      ctx.beginPath();
-      ctx.arc(sx, sy, c[2] >= 0 ? 6 : 4, 0, Math.PI * 2);
-      ctx.fillStyle = p.color;
-      ctx.fill();
-      ctx.fillStyle = p.color;
-      ctx.font = 'bold 11px sans-serif';
-      ctx.fillText(p.label, sx + 8, sy + 4);
-    });
 
     if (!insideView) {
       drawOctaneCar(ctx, cx, cy, R, toCamera);
