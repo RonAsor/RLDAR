@@ -1,0 +1,986 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Rocket League NavBall Simulator — 3D Octane Car Display, Axis Inversion &amp; Multi-Slot XInput</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #131a27;
+    --panel-alt: #0f1520;
+    --border: #233047;
+    --text: #e6edf7;
+    --muted: #8ea0bd;
+    --blue: #2f81f7;
+    --orange: #f0883e;
+    --green: #3fb950;
+    --red: #f85149;
+    --purple: #a371f7;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  body { background: var(--bg); color: var(--text); display: flex; flex-direction: column; min-height: 100vh; }
+
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--border);
+  }
+  .title-block h1 { font-size: 16px; font-weight: 700; letter-spacing: 0.4px; }
+  .title-block p { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .header-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px;
+    border-radius: 999px; font-size: 12px; font-weight: 600; background: #1c2638; border: 1px solid var(--border);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--red); transition: all 0.2s; }
+  .dot.connected { background: var(--green); box-shadow: 0 0 8px var(--green); }
+
+  button, select {
+    background: #1c2638; color: var(--text); border: 1px solid var(--border);
+    padding: 6px 11px; border-radius: 8px; font-size: 12px; cursor: pointer; font-weight: 600;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  button:hover, select:hover { border-color: var(--blue); }
+  button.active { background: var(--blue); border-color: var(--blue); color: #fff; }
+  button.listening { background: var(--orange); border-color: var(--orange); color: #000; font-weight: 700; }
+
+  main {
+    display: grid; grid-template-columns: 1fr 1fr 1.22fr; gap: 14px;
+    padding: 14px; flex: 1; align-items: stretch;
+  }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px; display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+    position: relative;
+  }
+  .card-header {
+    width: 100%; display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 6px; font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: 0.3px;
+  }
+  canvas {
+    width: 100%; max-width: 370px; aspect-ratio: 1 / 1; display: block;
+    border-radius: 10px; background: #080c12; border: 1px solid #192233;
+  }
+  .card-footer {
+    width: 100%; display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-top: 6px;
+  }
+
+  .vstick-panel {
+    display: none; position: fixed; bottom: 92px; right: 20px; z-index: 50;
+    background: rgba(19, 26, 39, 0.96); border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px; box-shadow: 0 12px 30px rgba(0,0,0,0.6); backdrop-filter: blur(8px);
+    width: 210px; text-align: center;
+  }
+  .vstick-panel.visible { display: block; }
+  .vstick-title { font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; }
+  .vstick-pad {
+    width: 140px; height: 140px; margin: 0 auto; border-radius: 50%;
+    background: radial-gradient(circle, #182234 0%, #0b101a 100%);
+    border: 2px solid var(--border); position: relative; touch-action: none; cursor: grab;
+  }
+  .vstick-knob {
+    width: 36px; height: 36px; border-radius: 50%; background: var(--blue);
+    border: 2px solid #fff; position: absolute; top: 50%; left: 50%;
+    transform: translate(-50%, -50%); pointer-events: none; box-shadow: 0 2px 10px rgba(47,129,247,0.6);
+  }
+  .vroll-row { display: flex; gap: 6px; margin-top: 10px; justify-content: center; }
+  .vroll-btn { flex: 1; padding: 6px 4px; font-size: 11px; user-select: none; }
+
+  .controls-bar {
+    display: flex; flex-wrap: wrap; gap: 12px; padding: 10px 20px;
+    background: var(--panel); border-top: 1px solid var(--border); align-items: center; justify-content: space-between;
+  }
+  .control-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+  label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; font-weight: 500; }
+  input[type="range"] { width: 85px; accent-color: var(--blue); }
+
+  .telemetry {
+    display: flex; flex-wrap: wrap; gap: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted);
+  }
+  .telemetry span b { color: var(--text); }
+
+  .diag-panel {
+    background: var(--panel-alt); border-top: 1px solid var(--border); padding: 9px 20px;
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+    font-size: 12px; color: var(--muted);
+  }
+  .bind-grid { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .raw-readout {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; color: #7ee787;
+    background: #080c12; padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border);
+    max-width: 100%; overflow-x: auto; white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="title-block">
+    <h1>ROCKET LEAGUE NAVBALL — 3D CAR DISPLAY &amp; DUAL-HEMISPHERE SIMULATOR</h1>
+    <p>Corrected Pitch &amp; Yaw Direction • Per-Axis Inversion Buttons • Multi-Slot XInput Controller</p>
+  </div>
+  <div class="header-controls">
+    <div class="badge"><span class="dot" id="gpDot"></span><span id="gpText">No Controller (Press any button)</span></div>
+    <select id="gpSelect" title="Select active gamepad slot">
+      <option value="auto">Auto-Detect Active Slot</option>
+    </select>
+    <button id="btnViewMode">3D View: Outside</button>
+    <button id="btnToggleRoll" class="active">Roll Controls: ON</button>
+    <button id="btnVirtualStick">Virtual Stick: OFF</button>
+    <button id="btnReset">Reset (R)</button>
+  </div>
+</header>
+
+<main>
+  <div class="card">
+    <div class="card-header">
+      <span>NORTH HEMISPHERE (BLUE GOAL / SKY)</span>
+      <span style="color:var(--blue)">+Z ZENITH</span>
+    </div>
+    <canvas id="northCanvas" width="420" height="420"></canvas>
+    <div class="card-footer">
+      <span>Top: North (+Y) | Bottom: South (-Y)</span>
+      <span>Left: West (-X) | Right: East (+X)</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <span>SOUTH HEMISPHERE (ORANGE GOAL / GROUND)</span>
+      <span style="color:var(--orange)">-Z NADIR</span>
+    </div>
+    <canvas id="southCanvas" width="420" height="420"></canvas>
+    <div class="card-footer">
+      <span>Top: North (+Y) | Bottom: South (-Y)</span>
+      <span>Left: West (-X) | Right: East (+X)</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <span>3D TRANSPARENT NAVBALL &amp; CAR ORIENTATION</span>
+      <span id="sphereSubtitle" style="color:var(--green)">EXTERNAL CAR VIEW</span>
+    </div>
+    <canvas id="sphereCanvas" width="440" height="440"></canvas>
+    <div class="card-footer">
+      <span style="color:#58a6ff">■ Blue Chassis / Roof</span>
+      <span style="color:#f0883e">■ Orange Spoiler / Boost</span>
+      <span style="color:#3fb950">■ Nose Vector</span>
+    </div>
+  </div>
+</main>
+
+<div class="vstick-panel" id="vstickPanel">
+  <div class="vstick-title">
+    <span>VIRTUAL THUMBSTICK</span>
+    <span id="vstickCoords">0.00, 0.00</span>
+  </div>
+  <div class="vstick-pad" id="vstickPad">
+    <div class="vstick-knob" id="vstickKnob"></div>
+  </div>
+  <div class="vroll-row" id="vrollRow">
+    <button class="vroll-btn" id="vRollLeftBtn">⟲ Roll L</button>
+    <button class="vroll-btn" id="vRollRightBtn">Roll R ⟳</button>
+  </div>
+</div>
+
+<div class="controls-bar">
+  <div class="control-group">
+    <label>Deadzone: <input type="range" id="deadzoneSlider" min="0" max="0.4" step="0.01" value="0.10" /><span id="dzVal">0.10</span></label>
+    <button id="btnInvertPitch" title="Toggle Pitch Axis Inversion">Invert Pitch: OFF</button>
+    <button id="btnInvertYaw" title="Toggle Yaw Axis Inversion">Invert Yaw: OFF</button>
+    <button id="btnInvertRoll" title="Toggle Roll Axis Inversion">Invert Roll: OFF</button>
+    <label>Air Roll Mode:
+      <select id="rollMode">
+        <option value="both" selected>Both (LB/RB Directional + X Free Roll)</option>
+        <option value="directional">Directional Only (LB Left / RB Right)</option>
+        <option value="free">Free Air Roll Only (Hold X/LB + Left Stick)</option>
+      </select>
+    </label>
+  </div>
+  <div class="telemetry">
+    <span>Pitch ωP: <b id="telP">0.00</b></span>
+    <span>Yaw ωY: <b id="telY">0.00</b></span>
+    <span>Roll ωR: <b id="telR">0.00</b></span>
+    <span>Total |ω|: <b id="telMag">0.00</b> / 5.50 rad/s</span>
+  </div>
+</div>
+
+<div class="diag-panel">
+  <div class="bind-grid">
+    <strong style="color:var(--text)">Remap Controller:</strong>
+    <button class="bind-btn" data-bind="yawAxis">Yaw: <span id="lbl-yawAxis">Axis 0</span></button>
+    <button class="bind-btn" data-bind="pitchAxis">Pitch: <span id="lbl-pitchAxis">Axis 1</span></button>
+    <button class="bind-btn" data-bind="rollLeft">Air Roll L: <span id="lbl-rollLeft">Btn 4</span></button>
+    <button class="bind-btn" data-bind="rollRight">Air Roll R: <span id="lbl-rollRight">Btn 5</span></button>
+    <button class="bind-btn" data-bind="freeRoll">Free Roll: <span id="lbl-freeRoll">Btn 2</span></button>
+  </div>
+  <div class="raw-readout" id="rawReadout">Scanning slots 0–15... Move stick or press a button.</div>
+</div>
+
+<script>
+(() => {
+  const MAX_ANGULAR_SPEED = 5.5;
+  const ACCEL_ROLL = 38.34;
+  const ACCEL_PITCH = 12.46;
+  const ACCEL_YAW = 9.11;
+  const DAMPING = 4.2;
+
+  let q = [1, 0, 0, 0];
+  let omega = [0, 0, 0]; // [roll, pitch, yaw]
+  let insideView = false;
+  let rollEnabled = true;
+
+  // Per-axis inversion toggles
+  let invertPitch = false;
+  let invertYaw = false;
+  let invertRoll = false;
+
+  let manualSlotIndex = null;
+  let lastActiveSlotIndex = null;
+
+  const bindings = {
+    yawAxis: 0,
+    pitchAxis: 1,
+    rollLeft: { type: 'button', index: 4 },
+    rollRight: { type: 'button', index: 5 },
+    freeRoll: { type: 'button', index: 2 }
+  };
+  let listeningTarget = null;
+  let baselineAxes = [];
+
+  let vStick = { x: 0, y: 0, rollL: 0, rollR: 0, dragging: false };
+
+  const northCanvas = document.getElementById('northCanvas');
+  const southCanvas = document.getElementById('southCanvas');
+  const sphereCanvas = document.getElementById('sphereCanvas');
+  const nCtx = northCanvas.getContext('2d');
+  const sCtx = southCanvas.getContext('2d');
+  const spCtx = sphereCanvas.getContext('2d');
+
+  const gpDot = document.getElementById('gpDot');
+  const gpText = document.getElementById('gpText');
+  const gpSelect = document.getElementById('gpSelect');
+  const rawReadout = document.getElementById('rawReadout');
+  const dzSlider = document.getElementById('deadzoneSlider');
+  const dzVal = document.getElementById('dzVal');
+  const rollModeEl = document.getElementById('rollMode');
+
+  dzSlider.addEventListener('input', () => { dzVal.textContent = parseFloat(dzSlider.value).toFixed(2); });
+
+  // Axis Inversion Toggle Buttons
+  document.getElementById('btnInvertPitch').addEventListener('click', (e) => {
+    invertPitch = !invertPitch;
+    e.target.classList.toggle('active', invertPitch);
+    e.target.textContent = invertPitch ? 'Invert Pitch: ON' : 'Invert Pitch: OFF';
+  });
+
+  document.getElementById('btnInvertYaw').addEventListener('click', (e) => {
+    invertYaw = !invertYaw;
+    e.target.classList.toggle('active', invertYaw);
+    e.target.textContent = invertYaw ? 'Invert Yaw: ON' : 'Invert Yaw: OFF';
+  });
+
+  document.getElementById('btnInvertRoll').addEventListener('click', (e) => {
+    invertRoll = !invertRoll;
+    e.target.classList.toggle('active', invertRoll);
+    e.target.textContent = invertRoll ? 'Invert Roll: ON' : 'Invert Roll: OFF';
+  });
+
+  gpSelect.addEventListener('change', () => {
+    manualSlotIndex = gpSelect.value === 'auto' ? null : Number(gpSelect.value);
+  });
+
+  document.getElementById('btnViewMode').addEventListener('click', (e) => {
+    insideView = !insideView;
+    e.target.textContent = insideView ? '3D View: Inside' : '3D View: Outside';
+    document.getElementById('sphereSubtitle').textContent = insideView ? 'INSIDE COCKPIT VIEW' : 'EXTERNAL CAR VIEW';
+  });
+
+  document.getElementById('btnToggleRoll').addEventListener('click', (e) => {
+    rollEnabled = !rollEnabled;
+    e.target.classList.toggle('active', rollEnabled);
+    e.target.textContent = rollEnabled ? 'Roll Controls: ON' : 'Roll Controls: OFF';
+    document.getElementById('vrollRow').style.display = rollEnabled ? 'flex' : 'none';
+  });
+
+  const vstickPanel = document.getElementById('vstickPanel');
+  document.getElementById('btnVirtualStick').addEventListener('click', (e) => {
+    const isVis = vstickPanel.classList.toggle('visible');
+    e.target.classList.toggle('active', isVis);
+    e.target.textContent = isVis ? 'Virtual Stick: ON' : 'Virtual Stick: OFF';
+  });
+
+  function resetOrientation() {
+    q = [1, 0, 0, 0];
+    omega = [0, 0, 0];
+  }
+  document.getElementById('btnReset').addEventListener('click', resetOrientation);
+
+  // Virtual thumbstick handlers
+  const vstickPad = document.getElementById('vstickPad');
+  const vstickKnob = document.getElementById('vstickKnob');
+  const vstickCoords = document.getElementById('vstickCoords');
+
+  function updateVirtualStickFromEvent(e) {
+    const rect = vstickPad.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxR = rect.width / 2 - 18;
+    let dx = e.clientX - cx;
+    let dy = e.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    vStick.x = dx / maxR;
+    vStick.y = dy / maxR;
+    vstickKnob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+    vstickCoords.textContent = `${vStick.x.toFixed(2)}, ${vStick.y.toFixed(2)}`;
+  }
+
+  vstickPad.addEventListener('pointerdown', (e) => {
+    vStick.dragging = true;
+    vstickPad.setPointerCapture(e.pointerId);
+    updateVirtualStickFromEvent(e);
+  });
+  vstickPad.addEventListener('pointermove', (e) => {
+    if (vStick.dragging) updateVirtualStickFromEvent(e);
+  });
+  function releaseVirtualStick() {
+    vStick.dragging = false;
+    vStick.x = 0;
+    vStick.y = 0;
+    vstickKnob.style.transform = 'translate(-50%, -50%)';
+    vstickCoords.textContent = '0.00, 0.00';
+  }
+  vstickPad.addEventListener('pointerup', releaseVirtualStick);
+  vstickPad.addEventListener('pointercancel', releaseVirtualStick);
+
+  const vRollLeftBtn = document.getElementById('vRollLeftBtn');
+  const vRollRightBtn = document.getElementById('vRollRightBtn');
+  vRollLeftBtn.addEventListener('pointerdown', () => { vStick.rollL = 1; });
+  vRollLeftBtn.addEventListener('pointerup', () => { vStick.rollL = 0; });
+  vRollLeftBtn.addEventListener('pointerleave', () => { vStick.rollL = 0; });
+  vRollRightBtn.addEventListener('pointerdown', () => { vStick.rollR = 1; });
+  vRollRightBtn.addEventListener('pointerup', () => { vStick.rollR = 0; });
+  vRollRightBtn.addEventListener('pointerleave', () => { vStick.rollR = 0; });
+
+  // Click-to-remap handlers
+  document.querySelectorAll('.bind-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.bind-btn').forEach(b => b.classList.remove('listening'));
+      const target = btn.dataset.bind;
+      if (listeningTarget === target) {
+        listeningTarget = null;
+        return;
+      }
+      listeningTarget = target;
+      btn.classList.add('listening');
+      const gp = getActiveGamepad();
+      baselineAxes = gp ? Array.from(gp.axes) : [];
+    });
+  });
+
+  function updateBindLabels() {
+    document.getElementById('lbl-yawAxis').textContent = `Axis ${bindings.yawAxis}`;
+    document.getElementById('lbl-pitchAxis').textContent = `Axis ${bindings.pitchAxis}`;
+    ['rollLeft', 'rollRight', 'freeRoll'].forEach(k => {
+      const b = bindings[k];
+      document.getElementById(`lbl-${k}`).textContent = b.type === 'button' ? `Btn ${b.index}` : `Axis ${b.index} (${b.dir > 0 ? '+' : '-'})`;
+    });
+  }
+
+  const keys = {};
+  window.addEventListener('keydown', (e) => {
+    keys[e.code] = true;
+    if (e.code === 'KeyR') resetOrientation();
+  });
+  window.addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+  function scanAllGamepads() {
+    const raw = navigator.getGamepads ? navigator.getGamepads() : [];
+    const list = [];
+    const maxLen = Math.max(raw.length || 0, 16);
+    for (let i = 0; i < maxLen; i++) {
+      const gp = raw[i];
+      if (gp && gp.connected) {
+        list.push(gp);
+      }
+    }
+    return list;
+  }
+
+  function syncDropdown(gps) {
+    const sig = gps.map(g => `${g.index}:${g.id}`).join('|');
+    if (gpSelect.dataset.sig === sig) return;
+    gpSelect.dataset.sig = sig;
+
+    const currentVal = gpSelect.value;
+    gpSelect.innerHTML = '';
+
+    const autoOpt = document.createElement('option');
+    autoOpt.value = 'auto';
+    autoOpt.textContent = `Auto-Detect Active (${gps.length} found)`;
+    gpSelect.appendChild(autoOpt);
+
+    gps.forEach(gp => {
+      const opt = document.createElement('option');
+      opt.value = String(gp.index);
+      const tag = gp.mapping === 'standard' ? 'XInput' : 'HID';
+      opt.textContent = `Slot #${gp.index} [${tag}] ${gp.id.slice(0, 26)}`;
+      gpSelect.appendChild(opt);
+    });
+
+    if (currentVal && Array.from(gpSelect.options).some(o => o.value === currentVal)) {
+      gpSelect.value = currentVal;
+    } else {
+      gpSelect.value = 'auto';
+    }
+  }
+
+  function getActiveGamepad() {
+    const gps = scanAllGamepads();
+    syncDropdown(gps);
+
+    if (gps.length === 0) {
+      gpDot.classList.remove('connected');
+      gpText.textContent = 'No Controller (Press any button)';
+      return null;
+    }
+
+    if (manualSlotIndex !== null) {
+      const chosen = gps.find(g => g.index === manualSlotIndex);
+      if (chosen) return chosen;
+    }
+
+    for (const gp of gps) {
+      const btnActive = gp.buttons.some(b => b && (b.pressed || b.value > 0.25));
+      const stickActive = gp.axes.some(v => Math.abs(v) > 0.18 && Math.abs(v) < 0.999) ||
+                          (gp.mapping === 'standard' && gp.axes.some(v => Math.abs(v) > 0.18));
+      if (btnActive || stickActive) {
+        lastActiveSlotIndex = gp.index;
+        return gp;
+      }
+    }
+
+    if (lastActiveSlotIndex !== null) {
+      const prev = gps.find(g => g.index === lastActiveSlotIndex);
+      if (prev) return prev;
+    }
+
+    const ranked = [...gps].sort((a, b) => {
+      const stdA = a.mapping === 'standard' ? 100 : 0;
+      const stdB = b.mapping === 'standard' ? 100 : 0;
+      if (stdB !== stdA) return stdB - stdA;
+      return b.index - a.index;
+    });
+    return ranked[0];
+  }
+
+  function applyDeadzone(val, dz) {
+    if (Math.abs(val) < dz) return 0;
+    return Math.sign(val) * ((Math.abs(val) - dz) / (1 - dz));
+  }
+
+  function readDigitalBinding(gp, bind) {
+    if (!bind) return 0;
+    if (bind.type === 'button') {
+      const b = gp.buttons[bind.index];
+      if (!b) return 0;
+      return (b.pressed || b.value > 0.35) ? 1 : 0;
+    }
+    if (bind.type === 'axis') {
+      const v = gp.axes[bind.index] || 0;
+      return (v * bind.dir) > 0.45 ? 1 : 0;
+    }
+    return 0;
+  }
+
+  function checkListenCapture(gp) {
+    if (!listeningTarget || !gp) return;
+    if (listeningTarget === 'yawAxis' || listeningTarget === 'pitchAxis') {
+      for (let i = 0; i < gp.axes.length; i++) {
+        const base = baselineAxes[i] ?? 0;
+        if (Math.abs(gp.axes[i] - base) > 0.45) {
+          bindings[listeningTarget] = i;
+          listeningTarget = null;
+          document.querySelectorAll('.bind-btn').forEach(b => b.classList.remove('listening'));
+          updateBindLabels();
+          return;
+        }
+      }
+    } else {
+      for (let i = 0; i < gp.buttons.length; i++) {
+        if (gp.buttons[i]?.pressed || gp.buttons[i]?.value > 0.5) {
+          bindings[listeningTarget] = { type: 'button', index: i };
+          listeningTarget = null;
+          document.querySelectorAll('.bind-btn').forEach(b => b.classList.remove('listening'));
+          updateBindLabels();
+          return;
+        }
+      }
+      for (let i = 0; i < gp.axes.length; i++) {
+        const base = baselineAxes[i] ?? 0;
+        const diff = gp.axes[i] - base;
+        if (Math.abs(diff) > 0.55) {
+          bindings[listeningTarget] = { type: 'axis', index: i, dir: Math.sign(diff) };
+          listeningTarget = null;
+          document.querySelectorAll('.bind-btn').forEach(b => b.classList.remove('listening'));
+          updateBindLabels();
+          return;
+        }
+      }
+    }
+  }
+
+  function getInputs() {
+    let pitch = 0, yaw = 0, roll = 0;
+
+    // 1. Keyboard controls (Rocket League defaults: W/S = nose down/up, A/D = yaw left/right, Q/E = roll left/right)
+    if (keys['KeyW'] || keys['ArrowUp']) pitch += 1;
+    if (keys['KeyS'] || keys['ArrowDown']) pitch -= 1;
+    if (keys['KeyA'] || keys['ArrowLeft']) yaw -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) yaw += 1;
+    if (rollEnabled) {
+      if (keys['KeyQ']) roll -= 1;
+      if (keys['KeyE']) roll += 1;
+    }
+
+    // 2. Virtual thumbstick (stick up = -y -> nose pitches down +pitch; stick right = +x -> yaw right +yaw)
+    if (Math.abs(vStick.y) > 0.01) pitch = -vStick.y;
+    if (Math.abs(vStick.x) > 0.01) yaw = vStick.x;
+    if (rollEnabled && (vStick.rollR - vStick.rollL !== 0)) {
+      roll = vStick.rollR - vStick.rollL;
+    }
+
+    // 3. Hardware Controller / Joystick (Standard Rocket League aerial controls:
+    // Stick Forward/Up (ly < 0) -> Nose Pitches Down (+pitch)
+    // Stick Back/Down (ly > 0) -> Nose Pitches Up (-pitch)
+    // Stick Left (lx < 0) -> Nose Yaws Left (-yaw)
+    // Stick Right (lx > 0) -> Nose Yaws Right (+yaw))
+    const activeGp = getActiveGamepad();
+
+    if (activeGp) {
+      gpDot.classList.add('connected');
+      gpText.textContent = `Slot #${activeGp.index}: ${activeGp.id.slice(0, 26)}`;
+
+      const activeAxes = activeGp.axes.map((v, i) => `A${i}:${v.toFixed(2)}`).join(' ');
+      const pressedBtns = activeGp.buttons
+        .map((b, i) => (b && (b.pressed || b.value > 0.2)) ? `B${i}(${b.value.toFixed(1)})` : null)
+        .filter(Boolean)
+        .join(' ');
+      rawReadout.textContent = `[Slot #${activeGp.index} | ${activeGp.mapping || 'raw'}] ${activeAxes} | Btns: ${pressedBtns || 'none'}`;
+
+      checkListenCapture(activeGp);
+
+      const dz = parseFloat(dzSlider.value);
+      const lx = applyDeadzone(activeGp.axes[bindings.yawAxis] || 0, dz);
+      const ly = applyDeadzone(activeGp.axes[bindings.pitchAxis] || 0, dz);
+
+      const rLeft = readDigitalBinding(activeGp, bindings.rollLeft);
+      const rRight = readDigitalBinding(activeGp, bindings.rollRight);
+      const fRoll = readDigitalBinding(activeGp, bindings.freeRoll);
+      const mode = rollModeEl.value;
+
+      if (Math.abs(ly) > 0) pitch = -ly;
+
+      if (rollEnabled) {
+        if (mode === 'directional') {
+          if (Math.abs(lx) > 0) yaw = lx;
+          if (rRight - rLeft !== 0) roll = rRight - rLeft;
+        } else if (mode === 'free') {
+          if (fRoll) {
+            roll = lx;
+            yaw = 0;
+          } else if (Math.abs(lx) > 0) {
+            yaw = lx;
+          }
+        } else {
+          if (fRoll) {
+            roll = lx;
+            yaw = 0;
+          } else {
+            if (Math.abs(lx) > 0) yaw = lx;
+            if (rRight - rLeft !== 0) roll = rRight - rLeft;
+          }
+        }
+      } else {
+        if (Math.abs(lx) > 0) yaw = lx;
+        roll = 0;
+      }
+    }
+
+    // Apply per-axis inversion toggles
+    if (invertPitch) pitch = -pitch;
+    if (invertYaw) yaw = -yaw;
+    if (invertRoll) roll = -roll;
+
+    return {
+      pitch: Math.max(-1, Math.min(1, pitch)),
+      yaw: Math.max(-1, Math.min(1, yaw)),
+      roll: Math.max(-1, Math.min(1, roll))
+    };
+  }
+
+  function qMul(a, b) {
+    return [
+      a[0]*b[0] - a[1]*b[1] - a[2]*b[2] - a[3]*b[3],
+      a[0]*b[1] + a[1]*b[0] + a[2]*b[3] - a[3]*b[2],
+      a[0]*b[2] - a[1]*b[3] + a[2]*b[0] + a[3]*b[1],
+      a[0]*b[3] + a[1]*b[2] - a[2]*b[1] + a[3]*b[0]
+    ];
+  }
+
+  function qNorm(a) {
+    const m = Math.hypot(a[0], a[1], a[2], a[3]) || 1;
+    return [a[0]/m, a[1]/m, a[2]/m, a[3]/m];
+  }
+
+  function rotateVecByQ(v, q) {
+    const qv = [0, v[0], v[1], v[2]];
+    const qConj = [q[0], -q[1], -q[2], -q[3]];
+    const res = qMul(qMul(q, qv), qConj);
+    return [res[1], res[2], res[3]];
+  }
+
+  function stepPhysics(dt) {
+    const inp = getInputs();
+
+    // Right-hand rule body axes:
+    // +X = Nose (Roll right = +omega_x)
+    // +Y = Left Wing (Pitch nose down = +omega_y)
+    // +Z = Roof (Yaw nose left = +omega_z, so Yaw nose right = -omega_z)
+    omega[0] += inp.roll * ACCEL_ROLL * dt;
+    omega[1] += inp.pitch * ACCEL_PITCH * dt;
+    omega[2] += (-inp.yaw) * ACCEL_YAW * dt;
+
+    if (Math.abs(inp.roll) < 0.01) omega[0] *= Math.exp(-DAMPING * dt);
+    if (Math.abs(inp.pitch) < 0.01) omega[1] *= Math.exp(-DAMPING * dt);
+    if (Math.abs(inp.yaw) < 0.01) omega[2] *= Math.exp(-DAMPING * dt);
+
+    const speed = Math.hypot(omega[0], omega[1], omega[2]);
+    if (speed > MAX_ANGULAR_SPEED) {
+      const scale = MAX_ANGULAR_SPEED / speed;
+      omega[0] *= scale;
+      omega[1] *= scale;
+      omega[2] *= scale;
+    }
+
+    const dq = [0, omega[0]*0.5*dt, omega[1]*0.5*dt, omega[2]*0.5*dt];
+    const qDot = qMul(q, dq);
+    q = qNorm([q[0] + qDot[0], q[1] + qDot[1], q[2] + qDot[2], q[3] + qDot[3]]);
+
+    document.getElementById('telR').textContent = omega[0].toFixed(2);
+    document.getElementById('telP').textContent = omega[1].toFixed(2);
+    document.getElementById('telY').textContent = (-omega[2]).toFixed(2);
+    document.getElementById('telMag').textContent = Math.min(MAX_ANGULAR_SPEED, speed).toFixed(2);
+  }
+
+  function drawHemisphere(ctx, isNorth) {
+    const w = ctx.canvas.width, h = ctx.canvas.height;
+    const cx = w / 2, cy = h / 2, R = w * 0.40;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fillStyle = isNorth ? 'rgba(47, 129, 247, 0.14)' : 'rgba(240, 136, 62, 0.14)';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = isNorth ? '#2f81f7' : '#f0883e';
+    ctx.stroke();
+
+    [0.5, 0.866].forEach(rFrac => {
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * rFrac, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    });
+
+    ctx.beginPath();
+    ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy);
+    ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R);
+    ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.font = 'bold 11px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('N (+Y)', cx, cy - R - 8);
+    ctx.fillText('S (-Y)', cx, cy + R + 16);
+    ctx.textAlign = 'left';
+
+    const nose = rotateVecByQ([1, 0, 0], q);
+    const roof = rotateVecByQ([0, 0, 1], q);
+    const right = rotateVecByQ([0, -1, 0], q);
+
+    function plotVector(vec, label, color) {
+      const inHemi = isNorth ? vec[2] >= -0.02 : vec[2] <= 0.02;
+      // World +X is forward (top of disk), World -Y is right (right side of disk)
+      const px = cx - vec[1] * R;
+      const py = cy - vec[0] * R;
+
+      if (inHemi) {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(px, py);
+        ctx.strokeStyle = color;
+        ctx.globalAlpha = 0.35;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.globalAlpha = 1.0;
+      }
+
+      ctx.beginPath();
+      ctx.arc(px, py, inHemi ? 7 : 4, 0, Math.PI * 2);
+      ctx.fillStyle = inHemi ? color : 'rgba(255,255,255,0.18)';
+      ctx.fill();
+      if (inHemi) {
+        ctx.fillStyle = '#fff';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.fillText(label, px + 9, py + 4);
+      }
+    }
+
+    plotVector(nose, 'NOSE', '#3fb950');
+    plotVector(roof, 'ROOF', '#58a6ff');
+    plotVector(right, 'R-WING', '#d2a8ff');
+  }
+
+  // 3D Octane-style Rocket League Car Mesh
+  const CAR_VERTICES = [
+    [ 0.54,  0.22, -0.10],
+    [ 0.54, -0.22, -0.10],
+    [-0.50, -0.24, -0.10],
+    [-0.50,  0.24, -0.10],
+    [ 0.56,  0.19,  0.00],
+    [ 0.56, -0.19,  0.00],
+    [ 0.16,  0.22,  0.05],
+    [ 0.16, -0.22,  0.05],
+    [-0.48, -0.24,  0.08],
+    [-0.48,  0.24,  0.08],
+    [ 0.02,  0.16,  0.19],
+    [ 0.02, -0.16,  0.19],
+    [-0.30, -0.17,  0.18],
+    [-0.30,  0.17,  0.18],
+    [-0.54,  0.26,  0.22],
+    [-0.54, -0.26,  0.22],
+    [-0.64, -0.26,  0.24],
+    [-0.64,  0.26,  0.24],
+    [ 0.34,  0.25, -0.10],
+    [ 0.34, -0.25, -0.10],
+    [-0.32, -0.26, -0.10],
+    [-0.32,  0.26, -0.10]
+  ];
+
+  const CAR_FACES = [
+    { idx: [0, 3, 2, 1], color: 'rgba(22, 32, 48, 0.92)', stroke: '#3b4d6b' },
+    { idx: [4, 5, 7, 6], color: 'rgba(47, 129, 247, 0.85)', stroke: '#79c0ff' },
+    { idx: [0, 1, 5, 4], color: 'rgba(31, 111, 235, 0.90)', stroke: '#79c0ff' },
+    { idx: [6, 7, 11, 10], color: 'rgba(136, 210, 255, 0.55)', stroke: '#a5d6ff' },
+    { idx: [10, 11, 12, 13], color: 'rgba(56, 139, 253, 0.92)', stroke: '#a5d6ff' },
+    { idx: [13, 12, 8, 9], color: 'rgba(110, 180, 240, 0.55)', stroke: '#79c0ff' },
+    { idx: [0, 4, 6, 9, 3], color: 'rgba(35, 105, 220, 0.82)', stroke: '#58a6ff' },
+    { idx: [6, 10, 13, 9], color: 'rgba(47, 129, 247, 0.78)', stroke: '#79c0ff' },
+    { idx: [1, 2, 8, 7, 5], color: 'rgba(35, 105, 220, 0.82)', stroke: '#58a6ff' },
+    { idx: [7, 8, 12, 11], color: 'rgba(47, 129, 247, 0.78)', stroke: '#79c0ff' },
+    { idx: [3, 9, 8, 2], color: 'rgba(240, 136, 62, 0.88)', stroke: '#ffa657' },
+    { idx: [14, 15, 16, 17], color: 'rgba(240, 136, 62, 0.95)', stroke: '#ffd8b5' }
+  ];
+
+  function drawOctaneCar(ctx, cx, cy, R, toCamera) {
+    const camVerts = CAR_VERTICES.map(v => {
+      const worldV = rotateVecByQ(v, q);
+      return toCamera(worldV);
+    });
+
+    const sortedFaces = CAR_FACES.map(face => {
+      let avgDepth = 0;
+      face.idx.forEach(i => { avgDepth += camVerts[i][2]; });
+      avgDepth /= face.idx.length;
+      return { ...face, avgDepth };
+    }).sort((a, b) => a.avgDepth - b.avgDepth);
+
+    [[9, 14], [8, 15]].forEach(([a, b]) => {
+      const va = camVerts[a], vb = camVerts[b];
+      ctx.beginPath();
+      ctx.moveTo(cx + va[0] * R, cy - va[1] * R);
+      ctx.lineTo(cx + vb[0] * R, cy - vb[1] * R);
+      ctx.strokeStyle = '#ffa657';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    });
+
+    sortedFaces.forEach(face => {
+      ctx.beginPath();
+      face.idx.forEach((vIdx, k) => {
+        const cv = camVerts[vIdx];
+        const sx = cx + cv[0] * R;
+        const sy = cy - cv[1] * R;
+        if (k === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.closePath();
+      ctx.fillStyle = face.color;
+      ctx.fill();
+      ctx.strokeStyle = face.stroke;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    });
+
+    [18, 19, 20, 21].forEach(wIdx => {
+      const wv = camVerts[wIdx];
+      const sx = cx + wv[0] * R;
+      const sy = cy - wv[1] * R;
+      ctx.beginPath();
+      ctx.arc(sx, sy, R * 0.085, 0, Math.PI * 2);
+      ctx.fillStyle = '#0d1117';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#8b949e';
+      ctx.stroke();
+    });
+
+    const noseTip = toCamera(rotateVecByQ([0.56, 0, 0], q));
+    const noseSphere = toCamera(rotateVecByQ([1.0, 0, 0], q));
+    ctx.beginPath();
+    ctx.moveTo(cx + noseTip[0] * R, cy - noseTip[1] * R);
+    ctx.lineTo(cx + noseSphere[0] * R, cy - noseSphere[1] * R);
+    ctx.strokeStyle = '#3fb950';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([4, 3]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.beginPath();
+    ctx.arc(cx + noseSphere[0] * R, cy - noseSphere[1] * R, 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#3fb950';
+    ctx.fill();
+  }
+
+  function draw3DSphere(ctx) {
+    const w = ctx.canvas.width, h = ctx.canvas.height;
+    const cx = w / 2, cy = h / 2, R = w * 0.41;
+    ctx.clearRect(0, 0, w, h);
+
+    // Camera positioned behind and slightly above-right of the car (+X forward into screen, -Y right, +Z up)
+    function toCamera(v) {
+      if (!insideView) {
+        const yawCam = 0.52;   // rotate slightly so we view car from rear-right 3/4 chase angle
+        const pitchCam = 0.38; // elevate camera slightly above horizon
+        // World: +X forward, +Y left, +Z up -> Camera basis:
+        // rightCam = -Y, forwardCam = +X, upCam = +Z
+        const rx = -v[1];
+        const fy = v[0];
+        const uz = v[2];
+
+        const x1 = rx * Math.cos(yawCam) - fy * Math.sin(yawCam);
+        const y1 = rx * Math.sin(yawCam) + fy * Math.cos(yawCam);
+        const z1 = uz;
+
+        const y2 = y1 * Math.cos(pitchCam) - z1 * Math.sin(pitchCam);
+        const z2 = y1 * Math.sin(pitchCam) + z1 * Math.cos(pitchCam);
+        return [x1, z2, y2]; // screenX, screenY(up), depth(into screen)
+      } else {
+        const qInv = [q[0], -q[1], -q[2], -q[3]];
+        const local = rotateVecByQ(v, qInv);
+        return [-local[1], local[2], local[0]];
+      }
+    }
+
+    const steps = 60;
+    for (let lat = -60; lat <= 60; lat += 30) {
+      const phi = (lat * Math.PI) / 180;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const theta = (i / steps) * Math.PI * 2;
+        const p = [Math.cos(phi)*Math.cos(theta), Math.cos(phi)*Math.sin(theta), Math.sin(phi)];
+        const c = toCamera(p);
+        const sx = cx + c[0] * R, sy = cy - c[1] * R;
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.strokeStyle = lat === 0 ? 'rgba(255,255,255,0.38)' : (lat > 0 ? 'rgba(47,129,247,0.28)' : 'rgba(240,136,62,0.28)');
+      ctx.lineWidth = lat === 0 ? 1.8 : 1;
+      ctx.stroke();
+    }
+
+    for (let lon = 0; lon < 180; lon += 45) {
+      const theta = (lon * Math.PI) / 180;
+      ctx.beginPath();
+      for (let i = 0; i <= steps; i++) {
+        const phi = (i / steps) * Math.PI * 2;
+        const p = [Math.cos(phi)*Math.cos(theta), Math.cos(phi)*Math.sin(theta), Math.sin(phi)];
+        const c = toCamera(p);
+        const sx = cx + c[0] * R, sy = cy - c[1] * R;
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      }
+      ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    const poles = [
+      { v: [0, 0, 1], label: 'NORTH (+Z)', color: '#2f81f7' },
+      { v: [0, 0, -1], label: 'SOUTH (-Z)', color: '#f0883e' }
+    ];
+    poles.forEach(p => {
+      const c = toCamera(p.v);
+      const sx = cx + c[0] * R, sy = cy - c[1] * R;
+      ctx.beginPath();
+      ctx.arc(sx, sy, c[2] >= 0 ? 6 : 4, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.fill();
+      ctx.fillStyle = p.color;
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText(p.label, sx + 8, sy + 4);
+    });
+
+    if (!insideView) {
+      drawOctaneCar(ctx, cx, cy, R, toCamera);
+    } else {
+      ctx.strokeStyle = '#3fb950';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 22, cy); ctx.lineTo(cx - 7, cy);
+      ctx.moveTo(cx + 7, cy); ctx.lineTo(cx + 22, cy);
+      ctx.moveTo(cx, cy - 15); ctx.lineTo(cx, cy - 5);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(cx - 85, cy + R * 0.85);
+      ctx.lineTo(cx - 45, cy + R * 0.42);
+      ctx.lineTo(cx + 45, cy + R * 0.42);
+      ctx.lineTo(cx + 85, cy + R * 0.85);
+      ctx.strokeStyle = 'rgba(88, 166, 255, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+
+  let lastTime = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    stepPhysics(dt);
+    drawHemisphere(nCtx, true);
+    drawHemisphere(sCtx, false);
+    draw3DSphere(spCtx);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
