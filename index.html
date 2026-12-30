@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Rocket League NavBall Simulator — 3D Octane Car Display, Axis Inversion &amp; Multi-Slot XInput</title>
+<title>Rocket League NavBall Simulator — Nose Track, Toggleable Roll &amp; Multi-Slot XInput</title>
 <style>
   :root {
     --bg: #0b0f17;
@@ -44,6 +44,7 @@
   }
   button:hover, select:hover { border-color: var(--blue); }
   button.active { background: var(--blue); border-color: var(--blue); color: #fff; }
+  button.active-orange { background: var(--orange); border-color: var(--orange); color: #000; font-weight: 700; }
   button.listening { background: var(--orange); border-color: var(--orange); color: #000; font-weight: 700; }
 
   main {
@@ -70,7 +71,7 @@
   }
 
   .vstick-panel {
-    display: none; position: fixed; bottom: 92px; right: 20px; z-index: 50;
+    display: none; position: fixed; bottom: 130px; right: 20px; z-index: 50;
     background: rgba(19, 26, 39, 0.96); border: 1px solid var(--border); border-radius: 14px;
     padding: 12px; box-shadow: 0 12px 30px rgba(0,0,0,0.6); backdrop-filter: blur(8px);
     width: 210px; text-align: center;
@@ -91,12 +92,17 @@
   .vroll-btn { flex: 1; padding: 6px 4px; font-size: 11px; user-select: none; }
 
   .controls-bar {
-    display: flex; flex-wrap: wrap; gap: 12px; padding: 10px 20px;
+    display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 20px;
     background: var(--panel); border-top: 1px solid var(--border); align-items: center; justify-content: space-between;
   }
   .control-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 12px; }
+  .roll-lock-group {
+    display: inline-flex; align-items: center; gap: 4px; background: #0d131f;
+    padding: 3px 6px; border-radius: 9px; border: 1px solid var(--border);
+  }
+  .roll-lock-group span { font-size: 11px; font-weight: 700; color: var(--muted); margin-right: 2px; }
   label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; font-weight: 500; }
-  input[type="range"] { width: 85px; accent-color: var(--blue); }
+  input[type="range"] { width: 80px; accent-color: var(--blue); }
 
   .telemetry {
     display: flex; flex-wrap: wrap; gap: 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: var(--muted);
@@ -120,8 +126,8 @@
 
 <header>
   <div class="title-block">
-    <h1>ROCKET LEAGUE NAVBALL — 3D CAR DISPLAY &amp; DUAL-HEMISPHERE SIMULATOR</h1>
-    <p>Corrected Pitch &amp; Yaw Direction • Per-Axis Inversion Buttons • Multi-Slot XInput Controller</p>
+    <h1>ROCKET LEAGUE NAVBALL — NOSE TRACK, 3D CAR &amp; DUAL-HEMISPHERE SIMULATOR</h1>
+    <p>Nose Position &amp; Surface Track Plotting • Toggleable &amp; Constant Air Roll • Multi-Slot XInput Controller</p>
   </div>
   <div class="header-controls">
     <div class="badge"><span class="dot" id="gpDot"></span><span id="gpText">No Controller (Press any button)</span></div>
@@ -129,7 +135,7 @@
       <option value="auto">Auto-Detect Active Slot</option>
     </select>
     <button id="btnViewMode">3D View: Outside</button>
-    <button id="btnToggleRoll" class="active">Roll Controls: ON</button>
+    <button id="btnClearTrail" title="Clear plotted nose track">Clear Track (C)</button>
     <button id="btnVirtualStick">Virtual Stick: OFF</button>
     <button id="btnReset">Reset (R)</button>
   </div>
@@ -139,7 +145,7 @@
   <div class="card">
     <div class="card-header">
       <span>NORTH HEMISPHERE (BLUE GOAL / SKY)</span>
-      <span style="color:var(--blue)">+Z ZENITH</span>
+      <span style="color:var(--blue)">+Z ZENITH • NOSE TRACK</span>
     </div>
     <canvas id="northCanvas" width="420" height="420"></canvas>
     <div class="card-footer">
@@ -151,7 +157,7 @@
   <div class="card">
     <div class="card-header">
       <span>SOUTH HEMISPHERE (ORANGE GOAL / GROUND)</span>
-      <span style="color:var(--orange)">-Z NADIR</span>
+      <span style="color:var(--orange)">-Z NADIR • NOSE TRACK</span>
     </div>
     <canvas id="southCanvas" width="420" height="420"></canvas>
     <div class="card-footer">
@@ -162,14 +168,14 @@
 
   <div class="card">
     <div class="card-header">
-      <span>3D TRANSPARENT NAVBALL &amp; CAR ORIENTATION</span>
+      <span>3D TRANSPARENT NAVBALL &amp; CAR NOSE TRACK</span>
       <span id="sphereSubtitle" style="color:var(--green)">EXTERNAL CAR VIEW</span>
     </div>
     <canvas id="sphereCanvas" width="440" height="440"></canvas>
     <div class="card-footer">
-      <span style="color:#58a6ff">■ Blue Chassis / Roof</span>
-      <span style="color:#f0883e">■ Orange Spoiler / Boost</span>
-      <span style="color:#3fb950">■ Nose Vector</span>
+      <span style="color:#3fb950">● Active Nose Position</span>
+      <span style="color:#58a6ff">━ North Track (+Z)</span>
+      <span style="color:#f0883e">━ South Track (-Z)</span>
     </div>
   </div>
 </main>
@@ -190,17 +196,19 @@
 
 <div class="controls-bar">
   <div class="control-group">
+    <div class="roll-lock-group">
+      <span>Air Roll:</span>
+      <button id="btnRollToggle" class="active" title="Enable or disable manual Q/E and controller air-roll input">Manual: ON</button>
+      <button id="btnLockRollLeft" title="Lock constant Air Roll Left while steering">Lock Left</button>
+      <button id="btnLockRollRight" title="Lock constant Air Roll Right while steering">Lock Right</button>
+    </div>
+
+    <label>Track Len: <input type="range" id="trailLengthSlider" min="50" max="1500" step="50" value="450" /><span id="trailLenVal">450</span></label>
     <label>Deadzone: <input type="range" id="deadzoneSlider" min="0" max="0.4" step="0.01" value="0.10" /><span id="dzVal">0.10</span></label>
+
     <button id="btnInvertPitch" title="Toggle Pitch Axis Inversion">Invert Pitch: OFF</button>
     <button id="btnInvertYaw" title="Toggle Yaw Axis Inversion">Invert Yaw: OFF</button>
     <button id="btnInvertRoll" title="Toggle Roll Axis Inversion">Invert Roll: OFF</button>
-    <label>Air Roll Mode:
-      <select id="rollMode">
-        <option value="both" selected>Both (LB/RB Directional + X Free Roll)</option>
-        <option value="directional">Directional Only (LB Left / RB Right)</option>
-        <option value="free">Free Air Roll Only (Hold X/LB + Left Stick)</option>
-      </select>
-    </label>
   </div>
   <div class="telemetry">
     <span>Pitch ωP: <b id="telP">0.00</b></span>
@@ -212,7 +220,12 @@
 
 <div class="diag-panel">
   <div class="bind-grid">
-    <strong style="color:var(--text)">Remap Controller:</strong>
+    <strong style="color:var(--text)">Controller:</strong>
+    <select id="rollMode" title="Controller air-roll mapping mode">
+      <option value="both" selected>Both (LB/RB + X Free Roll)</option>
+      <option value="directional">LB Left / RB Right</option>
+      <option value="free">Hold X/LB + Left Stick</option>
+    </select>
     <button class="bind-btn" data-bind="yawAxis">Yaw: <span id="lbl-yawAxis">Axis 0</span></button>
     <button class="bind-btn" data-bind="pitchAxis">Pitch: <span id="lbl-pitchAxis">Axis 1</span></button>
     <button class="bind-btn" data-bind="rollLeft">Air Roll L: <span id="lbl-rollLeft">Btn 4</span></button>
@@ -224,6 +237,7 @@
 
 <script>
 (() => {
+  // Rocket League Exact Rotational Physics Constants
   const MAX_ANGULAR_SPEED = 5.5;
   const ACCEL_ROLL = 38.34;
   const ACCEL_PITCH = 12.46;
@@ -233,7 +247,14 @@
   let q = [1, 0, 0, 0];
   let omega = [0, 0, 0]; // [roll, pitch, yaw]
   let insideView = false;
+
+  // Toggleable & constant air-roll state
   let rollEnabled = true;
+  let constantRollLock = 0; // -1 = Lock Left, 0 = Off, +1 = Lock Right
+
+  // Nose track history array of 3D unit vectors [x, y, z]
+  let noseTrack = [];
+  let maxTrackPoints = 450;
 
   // Per-axis inversion toggles
   let invertPitch = false;
@@ -268,9 +289,47 @@
   const rawReadout = document.getElementById('rawReadout');
   const dzSlider = document.getElementById('deadzoneSlider');
   const dzVal = document.getElementById('dzVal');
+  const trailSlider = document.getElementById('trailLengthSlider');
+  const trailLenVal = document.getElementById('trailLenVal');
   const rollModeEl = document.getElementById('rollMode');
 
   dzSlider.addEventListener('input', () => { dzVal.textContent = parseFloat(dzSlider.value).toFixed(2); });
+  trailSlider.addEventListener('input', () => {
+    maxTrackPoints = parseInt(trailSlider.value, 10);
+    trailLenVal.textContent = maxTrackPoints;
+    if (noseTrack.length > maxTrackPoints) {
+      noseTrack = noseTrack.slice(noseTrack.length - maxTrackPoints);
+    }
+  });
+
+  // Toggleable Air Roll Controls (Manual ON/OFF, Lock Left, Lock Right)
+  const btnRollToggle = document.getElementById('btnRollToggle');
+  const btnLockRollLeft = document.getElementById('btnLockRollLeft');
+  const btnLockRollRight = document.getElementById('btnLockRollRight');
+
+  function updateRollButtonsUI() {
+    btnRollToggle.classList.toggle('active', rollEnabled);
+    btnRollToggle.textContent = rollEnabled ? 'Manual: ON' : 'Manual: OFF';
+    btnLockRollLeft.classList.toggle('active-orange', constantRollLock === -1);
+    btnLockRollRight.classList.toggle('active-orange', constantRollLock === 1);
+    document.getElementById('vrollRow').style.display = rollEnabled ? 'flex' : 'none';
+  }
+
+  btnRollToggle.addEventListener('click', () => {
+    rollEnabled = !rollEnabled;
+    if (!rollEnabled) constantRollLock = 0;
+    updateRollButtonsUI();
+  });
+
+  btnLockRollLeft.addEventListener('click', () => {
+    constantRollLock = (constantRollLock === -1) ? 0 : -1;
+    updateRollButtonsUI();
+  });
+
+  btnLockRollRight.addEventListener('click', () => {
+    constantRollLock = (constantRollLock === 1) ? 0 : 1;
+    updateRollButtonsUI();
+  });
 
   // Axis Inversion Toggle Buttons
   document.getElementById('btnInvertPitch').addEventListener('click', (e) => {
@@ -301,13 +360,6 @@
     document.getElementById('sphereSubtitle').textContent = insideView ? 'INSIDE COCKPIT VIEW' : 'EXTERNAL CAR VIEW';
   });
 
-  document.getElementById('btnToggleRoll').addEventListener('click', (e) => {
-    rollEnabled = !rollEnabled;
-    e.target.classList.toggle('active', rollEnabled);
-    e.target.textContent = rollEnabled ? 'Roll Controls: ON' : 'Roll Controls: OFF';
-    document.getElementById('vrollRow').style.display = rollEnabled ? 'flex' : 'none';
-  });
-
   const vstickPanel = document.getElementById('vstickPanel');
   document.getElementById('btnVirtualStick').addEventListener('click', (e) => {
     const isVis = vstickPanel.classList.toggle('visible');
@@ -315,9 +367,17 @@
     e.target.textContent = isVis ? 'Virtual Stick: ON' : 'Virtual Stick: OFF';
   });
 
+  function clearTrail() {
+    noseTrack = [];
+  }
+  document.getElementById('btnClearTrail').addEventListener('click', clearTrail);
+
   function resetOrientation() {
     q = [1, 0, 0, 0];
     omega = [0, 0, 0];
+    constantRollLock = 0;
+    noseTrack = [];
+    updateRollButtonsUI();
   }
   document.getElementById('btnReset').addEventListener('click', resetOrientation);
 
@@ -400,6 +460,7 @@
   window.addEventListener('keydown', (e) => {
     keys[e.code] = true;
     if (e.code === 'KeyR') resetOrientation();
+    if (e.code === 'KeyC') clearTrail();
   });
   window.addEventListener('keyup', (e) => { keys[e.code] = false; });
 
@@ -542,7 +603,7 @@
   function getInputs() {
     let pitch = 0, yaw = 0, roll = 0;
 
-    // 1. Keyboard controls (Rocket League defaults: W/S = nose down/up, A/D = yaw left/right, Q/E = roll left/right)
+    // 1. Keyboard controls
     if (keys['KeyW'] || keys['ArrowUp']) pitch += 1;
     if (keys['KeyS'] || keys['ArrowDown']) pitch -= 1;
     if (keys['KeyA'] || keys['ArrowLeft']) yaw -= 1;
@@ -552,18 +613,14 @@
       if (keys['KeyE']) roll += 1;
     }
 
-    // 2. Virtual thumbstick (stick up = -y -> nose pitches down +pitch; stick right = +x -> yaw right +yaw)
+    // 2. Virtual thumbstick
     if (Math.abs(vStick.y) > 0.01) pitch = -vStick.y;
     if (Math.abs(vStick.x) > 0.01) yaw = vStick.x;
     if (rollEnabled && (vStick.rollR - vStick.rollL !== 0)) {
       roll = vStick.rollR - vStick.rollL;
     }
 
-    // 3. Hardware Controller / Joystick (Standard Rocket League aerial controls:
-    // Stick Forward/Up (ly < 0) -> Nose Pitches Down (+pitch)
-    // Stick Back/Down (ly > 0) -> Nose Pitches Up (-pitch)
-    // Stick Left (lx < 0) -> Nose Yaws Left (-yaw)
-    // Stick Right (lx > 0) -> Nose Yaws Right (+yaw))
+    // 3. Hardware Controller / Joystick
     const activeGp = getActiveGamepad();
 
     if (activeGp) {
@@ -616,7 +673,12 @@
       }
     }
 
-    // Apply per-axis inversion toggles
+    // Apply Constant Air Roll Lock if active (overrides manual roll unless opposing manual roll is pressed)
+    if (constantRollLock !== 0 && Math.abs(roll) < 0.05) {
+      roll = constantRollLock;
+    }
+
+    // Per-axis inversions
     if (invertPitch) pitch = -pitch;
     if (invertYaw) yaw = -yaw;
     if (invertRoll) roll = -roll;
@@ -652,10 +714,6 @@
   function stepPhysics(dt) {
     const inp = getInputs();
 
-    // Right-hand rule body axes:
-    // +X = Nose (Roll right = +omega_x)
-    // +Y = Left Wing (Pitch nose down = +omega_y)
-    // +Z = Roof (Yaw nose left = +omega_z, so Yaw nose right = -omega_z)
     omega[0] += inp.roll * ACCEL_ROLL * dt;
     omega[1] += inp.pitch * ACCEL_PITCH * dt;
     omega[2] += (-inp.yaw) * ACCEL_YAW * dt;
@@ -675,6 +733,16 @@
     const dq = [0, omega[0]*0.5*dt, omega[1]*0.5*dt, omega[2]*0.5*dt];
     const qDot = qMul(q, dq);
     q = qNorm([q[0] + qDot[0], q[1] + qDot[1], q[2] + qDot[2], q[3] + qDot[3]]);
+
+    // Record nose vector [1, 0, 0] rotated into world space
+    const nose = rotateVecByQ([1, 0, 0], q);
+    const lastPt = noseTrack[noseTrack.length - 1];
+    if (!lastPt || Math.hypot(nose[0] - lastPt[0], nose[1] - lastPt[1], nose[2] - lastPt[2]) > 0.008) {
+      noseTrack.push(nose);
+      if (noseTrack.length > maxTrackPoints) {
+        noseTrack.shift();
+      }
+    }
 
     document.getElementById('telR').textContent = omega[0].toFixed(2);
     document.getElementById('telP').textContent = omega[1].toFixed(2);
@@ -716,41 +784,54 @@
     ctx.fillText('S (-Y)', cx, cy + R + 16);
     ctx.textAlign = 'left';
 
-    const nose = rotateVecByQ([1, 0, 0], q);
-    const roof = rotateVecByQ([0, 0, 1], q);
-    const right = rotateVecByQ([0, -1, 0], q);
+    // Plot Nose Track Ribbon inside this hemisphere
+    if (noseTrack.length > 1) {
+      for (let i = 1; i < noseTrack.length; i++) {
+        const p0 = noseTrack[i - 1];
+        const p1 = noseTrack[i];
+        const in0 = isNorth ? p0[2] >= -0.02 : p0[2] <= 0.02;
+        const in1 = isNorth ? p1[2] >= -0.02 : p1[2] <= 0.02;
+        if (!in0 && !in1) continue;
 
-    function plotVector(vec, label, color) {
-      const inHemi = isNorth ? vec[2] >= -0.02 : vec[2] <= 0.02;
-      // World +X is forward (top of disk), World -Y is right (right side of disk)
-      const px = cx - vec[1] * R;
-      const py = cy - vec[0] * R;
-
-      if (inHemi) {
+        const alpha = (i / noseTrack.length) * 0.85 + 0.1;
         ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(px, py);
-        ctx.strokeStyle = color;
-        ctx.globalAlpha = 0.35;
-        ctx.lineWidth = 2;
+        ctx.moveTo(cx - p0[1] * R, cy - p0[0] * R);
+        ctx.lineTo(cx - p1[1] * R, cy - p1[0] * R);
+        ctx.strokeStyle = isNorth
+          ? `rgba(88, 166, 255, ${alpha.toFixed(2)})`
+          : `rgba(240, 136, 62, ${alpha.toFixed(2)})`;
+        ctx.lineWidth = 2.4;
         ctx.stroke();
-        ctx.globalAlpha = 1.0;
-      }
-
-      ctx.beginPath();
-      ctx.arc(px, py, inHemi ? 7 : 4, 0, Math.PI * 2);
-      ctx.fillStyle = inHemi ? color : 'rgba(255,255,255,0.18)';
-      ctx.fill();
-      if (inHemi) {
-        ctx.fillStyle = '#fff';
-        ctx.font = 'bold 11px sans-serif';
-        ctx.fillText(label, px + 9, py + 4);
       }
     }
 
-    plotVector(nose, 'NOSE', '#3fb950');
-    plotVector(roof, 'ROOF', '#58a6ff');
-    plotVector(right, 'R-WING', '#d2a8ff');
+    // Plot ONLY the Nose Position marker
+    const nose = rotateVecByQ([1, 0, 0], q);
+    const inHemi = isNorth ? nose[2] >= -0.02 : nose[2] <= 0.02;
+    const px = cx - nose[1] * R;
+    const py = cy - nose[0] * R;
+
+    if (inHemi) {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(px, py);
+      ctx.strokeStyle = 'rgba(63, 185, 80, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    ctx.beginPath();
+    ctx.arc(px, py, inHemi ? 7.5 : 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = inHemi ? '#3fb950' : 'rgba(255,255,255,0.22)';
+    ctx.fill();
+    if (inHemi) {
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 11px sans-serif';
+      ctx.fillText('NOSE', px + 10, py + 4);
+    }
   }
 
   // 3D Octane-style Rocket League Car Mesh
@@ -859,9 +940,12 @@
     ctx.setLineDash([]);
 
     ctx.beginPath();
-    ctx.arc(cx + noseSphere[0] * R, cy - noseSphere[1] * R, 5, 0, Math.PI * 2);
+    ctx.arc(cx + noseSphere[0] * R, cy - noseSphere[1] * R, 6, 0, Math.PI * 2);
     ctx.fillStyle = '#3fb950';
     ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = '#fff';
+    ctx.stroke();
   }
 
   function draw3DSphere(ctx) {
@@ -869,13 +953,10 @@
     const cx = w / 2, cy = h / 2, R = w * 0.41;
     ctx.clearRect(0, 0, w, h);
 
-    // Camera positioned behind and slightly above-right of the car (+X forward into screen, -Y right, +Z up)
     function toCamera(v) {
       if (!insideView) {
-        const yawCam = 0.52;   // rotate slightly so we view car from rear-right 3/4 chase angle
-        const pitchCam = 0.38; // elevate camera slightly above horizon
-        // World: +X forward, +Y left, +Z up -> Camera basis:
-        // rightCam = -Y, forwardCam = +X, upCam = +Z
+        const yawCam = 0.52;
+        const pitchCam = 0.38;
         const rx = -v[1];
         const fy = v[0];
         const uz = v[2];
@@ -886,7 +967,7 @@
 
         const y2 = y1 * Math.cos(pitchCam) - z1 * Math.sin(pitchCam);
         const z2 = y1 * Math.sin(pitchCam) + z1 * Math.cos(pitchCam);
-        return [x1, z2, y2]; // screenX, screenY(up), depth(into screen)
+        return [x1, z2, y2];
       } else {
         const qInv = [q[0], -q[1], -q[2], -q[3]];
         const local = rotateVecByQ(v, qInv);
@@ -930,6 +1011,27 @@
     ctx.strokeStyle = 'rgba(255,255,255,0.28)';
     ctx.lineWidth = 1.5;
     ctx.stroke();
+
+    // Draw 3D Nose Track along the surface of the transparent sphere
+    if (noseTrack.length > 1) {
+      for (let i = 1; i < noseTrack.length; i++) {
+        const p0 = noseTrack[i - 1];
+        const p1 = noseTrack[i];
+        const c0 = toCamera(p0);
+        const c1 = toCamera(p1);
+        const alpha = (i / noseTrack.length) * 0.9 + 0.08;
+        const isNorthSeg = (p0[2] + p1[2]) >= 0;
+
+        ctx.beginPath();
+        ctx.moveTo(cx + c0[0] * R, cy - c0[1] * R);
+        ctx.lineTo(cx + c1[0] * R, cy - c1[1] * R);
+        ctx.strokeStyle = isNorthSeg
+          ? `rgba(88, 166, 255, ${alpha.toFixed(2)})`
+          : `rgba(240, 136, 62, ${alpha.toFixed(2)})`;
+        ctx.lineWidth = 2.4;
+        ctx.stroke();
+      }
+    }
 
     const poles = [
       { v: [0, 0, 1], label: 'NORTH (+Z)', color: '#2f81f7' },
